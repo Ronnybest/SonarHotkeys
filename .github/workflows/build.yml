@@ -1,0 +1,38 @@
+# Builds the app, runs the checks and produces the portable ZIP and the MSI with scripts/Publish.ps1.
+# The files are attached to the run as an artifact; nothing is released or published from here.
+name: Build
+
+on:
+  workflow_dispatch:
+  push:
+    branches: ['**']
+  pull_request:
+
+jobs:
+  build:
+    # Has Visual Studio with the C++ workload, whose linker Native AOT needs.
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+
+      - name: Build
+        run: dotnet build SonarHotkeys.slnx -c Release
+
+      - name: Checks
+        run: dotnet run --project tests/SonarHotkeys.Checks/SonarHotkeys.Checks.csproj -c Release
+
+      - name: Publish ZIP and MSI
+        shell: powershell
+        run: ./scripts/Publish.ps1
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SonarHotkeys-win-x64
+          path: |
+            artifacts/SonarHotkeys-win-x64.msi
+            artifacts/SonarHotkeys-win-x64.zip
+          if-no-files-found: error
