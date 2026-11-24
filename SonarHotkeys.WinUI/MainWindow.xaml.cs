@@ -29,6 +29,8 @@ public sealed partial class MainWindow : Window
     private readonly Dictionary<SonarChannel, ObservableCollection<BindingRow>> _rows = [];
     // Favorites removed by hand, so a refresh does not add them again; adding one back forgets it.
     private readonly Dictionary<SonarChannel, HashSet<string>> _removed = [];
+    // Ids the choice lists show as unavailable, per channel; once no card uses one, the lists are rebuilt without it.
+    private readonly Dictionary<SonarChannel, HashSet<string>> _unavailable = [];
     private SonarChannel? _shown;
     private bool _exiting, _capturing, _updating, _addingRows, _keyboardUsed;
 
@@ -70,7 +72,7 @@ public sealed partial class MainWindow : Window
             var rows = new ObservableCollection<BindingRow>();
             _rows[channel] = rows;
             _removed[channel] = [.. saved.Removed];
-            foreach (var binding in saved.Presets) AddRow(rows, new(binding.PresetId, binding.DeviceId, binding.Hotkey));
+            foreach (var binding in saved.Presets) AddRow(rows, new(binding.PresetId, binding.DeviceId, binding.Hotkey, binding.DeviceName));
             // Subscribed after loading, so only user edits save. Reordering removes and inserts a card.
             rows.CollectionChanged += (_, _) =>
             {
@@ -117,6 +119,26 @@ public sealed partial class MainWindow : Window
         });
         try { _app.Save(channels, ChannelBox.Text, CycleBox.Text, _capturing); }
         catch (Exception ex) { _app.Report(_app.ErrorText(ex), error: true); }
+        // A card moved off an unavailable preset or device: rebuilt after the combo box has finished its own change.
+        if (_rows.Any(p => _unavailable.GetValueOrDefault(p.Key)?.Any(id => !p.Value.Any(r => r.PresetId == id || r.DeviceId == id)) == true))
+            DispatcherQueue.TryEnqueue(DispatcherQueuePriority.Low, UpdateChoices);
+    }
+
+    /// <summary>
+    /// Shows the device lists read from Sonar again, and the cards whose device came back under a new id.
+    /// The settings already have the new ids, so nothing is saved here.
+    /// </summary>
+    public void UpdateDevices(IReadOnlyDictionary<string, string> moved)
+    {
+        foreach (var (channel, rows) in _rows)
+            foreach (var row in rows)
+            {
+                var saved = _app.Settings.Channel(channel).Presets.FirstOrDefault(p => p.PresetId == row.PresetId);
+                if (moved.TryGetValue(row.DeviceId, out string? id)) row.SetDevice(id, saved?.DeviceId == id ? saved.DeviceName : "");
+                // Names remembered from the lists just read, so a later save keeps them.
+                else if (saved != null && saved.DeviceId == row.DeviceId && saved.DeviceName.Length > 0) row.SetDevice(row.DeviceId, saved.DeviceName);
+            }
+        UpdateChoices();
     }
 
     /// <summary>Shows the presets that a refresh added to the saved channels from the favorites in GG.</summary>
@@ -132,7 +154,7 @@ public sealed partial class MainWindow : Window
             foreach (var (channel, bindings) in added)
                 foreach (var binding in bindings)
                 {
-                    var row = new BindingRow(binding.PresetId, binding.DeviceId, binding.Hotkey);
+                    var row = new BindingRow(binding.PresetId, binding.DeviceId, binding.Hotkey, binding.DeviceName);
                     row.SetText(key => _app.T(key), DeviceLabel(channel));
                     AddRow(_rows[channel], row);
                 }
@@ -272,13 +294,25 @@ public sealed partial class MainWindow : Window
         var settings = _app.Settings;
         foreach (var (channel, rows) in _rows)
         {
+            var unavailable = new HashSet<string>();
+            _unavailable[channel] = unavailable;
             List<ChoiceItem> presets = [.. (settings.KnownPresets.GetValueOrDefault(channel) ?? []).Select(c => new ChoiceItem(c.Id, c.Name))];
             foreach (string id in rows.Select(r => r.PresetId).Where(id => id.Length > 0).Distinct())
-                if (!presets.Any(c => c.Id == id)) presets.Add(new(id, T("Choice.UnavailablePreset", id)));
+                if (!presets.Any(c => c.Id == id))
+                {
+                    presets.Add(new(id, T("Choice.UnavailablePreset", id)));
+                    unavailable.Add(id);
+                }
             var known = AppSettings.IsOutput(channel) ? settings.Outputs : settings.Inputs;
             List<ChoiceItem> devices = [new("", T("Card.KeepDevice")), .. known.Select(c => new ChoiceItem(c.Id, c.Name))];
-            foreach (string id in rows.Select(r => r.DeviceId).Where(id => id.Length > 0).Distinct())
-                if (!devices.Any(c => c.Id == id)) devices.Add(new(id, T("Choice.UnavailableDevice", id)));
+            foreach (var row in rows.Where(r => r.DeviceId.Length > 0).DistinctBy(r => r.DeviceId))
+                if (!devices.Any(c => c.Id == row.DeviceId))
+                {
+                    // The remembered name tells which device it is while it is disconnected.
+                    string name = row.DeviceName.Length > 0 ? row.DeviceName : row.DeviceId;
+                    devices.Add(new(row.DeviceId, T("Choice.UnavailableDevice", name)));
+                    unavailable.Add(row.DeviceId);
+                }
             foreach (var row in rows) row.SetChoices(presets, devices);
         }
     }

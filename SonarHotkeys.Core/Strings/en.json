@@ -83,6 +83,7 @@
   "Notification.ErrorTitle": "SonarHotkeys — error",
   "Notification.SwitchedTitle": "Sonar — preset selected",
   "Notification.ChannelTitle": "SonarHotkeys — cycled channel",
+  "Notification.DeviceTitle": "Sonar — device reconnected",
 
   "Status.Welcome": "Welcome! Presets you mark as favorites in GG appear in their channels by themselves. Ctrl+Alt+F11 changes the cycled channel, Ctrl+Alt+F12 steps through its presets, and Ctrl+Alt+1…9 pick one by number.",
   "Status.NoFavoritesToAdd": "No {0} presets found. Mark presets as favorites in GG, then refresh.",
@@ -93,6 +94,9 @@
   "Status.NoPresetNumber": "{0} has no preset number {1}.",
   "Status.ChannelSelected": "Next preset now cycles {0}",
   "Status.ChannelSelectedPreset": "Next preset now cycles {0}. Selected: {1}",
+  "Status.DeviceReturned": "Sound goes to {0} again: {1}",
+  "Status.DeviceRelinked": "A device was found again under a new id; presets updated: {0}.",
+  "Status.DeviceReturnFailed": "Could not move sound back to the reconnected device. {0}",
 
   "Settings.ReadFailed": "Could not read settings. Set up your presets again. {0}",
   "Settings.Empty": "The settings file is empty.",

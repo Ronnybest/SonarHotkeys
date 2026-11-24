@@ -208,6 +208,58 @@ try
     autostart.Disable();
     autostart.Disable();
     Check(!autostart.IsEnabled && !autostart.Refresh(@"D:\Moved\SonarHotkeys.exe"), "disabling removes the shortcut and refresh does not recreate it");
+    // Sonar moves the routes of an unplugged device to another one and leaves them there when it is plugged in again.
+    Dictionary<string, string> Routes(string game, string chat) => new() { ["classic:Game"] = game, ["classic:Chat"] = chat };
+    var keeper = new RouteKeeper();
+    Choice bar = new("bar", "Speakers (REDMI Soundbar)"), headset = new("headset", "Speakers (Headset)"), speakers = new("speakers", "Speakers (Realtek)");
+    List<Choice> all = [bar, headset, speakers], unplugged = [headset, speakers];
+    Check(keeper.Update(Routes("bar", "bar"), all).Count == 0, "the first reading only remembers the routes");
+    Check(keeper.Update(Routes("bar", "bar"), unplugged).Count == 0, "a route still on an unplugged device waits for Sonar to move it");
+    Check(keeper.Update(Routes("headset", "headset"), unplugged).Count == 0 && keeper.Waiting.Count == 2 && keeper.Waiting["classic:Game"] == "bar",
+        "routes Sonar moved off an unplugged device wait for it");
+    var back = keeper.Update(Routes("headset", "headset"), all);
+    Check(back.Count == 2 && back.Values.All(d => d == "bar"), "a reconnected device gets its routes back");
+    Check(keeper.Update(Routes("headset", "headset"), all).Count == 2, "a route that could not be moved back is tried again");
+    foreach (var (key, device) in back) keeper.Returned(key, device);
+    Check(keeper.Waiting.Count == 0 && keeper.Update(Routes("bar", "bar"), all).Count == 0, "returned routes are no longer waiting");
+    keeper.Update(Routes("bar", "bar"), unplugged);
+    keeper.Update(Routes("headset", "headset"), unplugged);
+    keeper.Update(Routes("headset", "speakers"), unplugged);
+    Check(keeper.Update(Routes("headset", "speakers"), all).Keys.SequenceEqual(["classic:Game"]),
+        "a route changed again while its device was away keeps the new choice");
+    keeper.Returned("classic:Game", "bar");
+    keeper.Update(Routes("bar", "speakers"), all);
+    Check(keeper.Update(Routes("headset", "speakers"), all).Count == 0 && keeper.Waiting.Count == 0,
+        "a route changed while its device is present is the user's choice");
+    keeper.Update(Routes("bar", "bar"), all);
+    keeper.Update(Routes("headset", "headset"), unplugged);
+    Check(keeper.Update(new Dictionary<string, string> { ["personal"] = "headset" }, all).Count == 0 && keeper.Update(Routes("headset", "headset"), all).Count == 0,
+        "switching to the other mode forgets waiting routes");
+    // Plugged into another USB port, a device without a serial number comes back under a new id, sometimes numbered.
+    Choice otherPort = new("bar-2", "Speakers (2- REDMI Soundbar)");
+    var moving = new RouteKeeper();
+    moving.Update(Routes("bar", "bar"), all);
+    moving.Update(Routes("headset", "headset"), unplugged);
+    var movedBack = moving.Update(Routes("headset", "headset"), [otherPort, headset, speakers]);
+    Check(movedBack.Count == 2 && movedBack.Values.All(d => d == "bar-2"),
+        "a device back under a new id gets its routes back");
+    Check(DeviceNames.FindByName([otherPort, headset], "Speakers (REDMI Soundbar)") == "bar-2" &&
+        DeviceNames.FindByName([bar, otherPort], "Speakers (REDMI Soundbar)") == null && DeviceNames.FindByName([bar], "") == null,
+        "a device is found by its name only when exactly one device has it");
+    var linked = AppSettings.Defaults();
+    linked.Channel(SonarChannel.Media).Presets.Add(new() { PresetId = "music", DeviceId = "bar" });
+    linked.Channel(SonarChannel.Mic).Presets.Add(new() { PresetId = "voice", DeviceId = "mic", DeviceName = "Microphone (Headset)" });
+    linked.Outputs = [bar, headset];
+    linked.RememberDeviceNames();
+    Check(linked.Channel(SonarChannel.Media).Presets[0].DeviceName == bar.Name, "a preset remembers the name of its device");
+    linked.Outputs = [otherPort, headset];
+    var relinked = linked.LinkDevices();
+    Check(relinked.Count == 1 && relinked["bar"] == "bar-2" && linked.Channel(SonarChannel.Media).Presets[0].DeviceId == "bar-2" &&
+        linked.Channel(SonarChannel.Media).Presets[0].DeviceName == otherPort.Name && linked.Channel(SonarChannel.Mic).Presets[0].DeviceId == "mic",
+        "a preset follows its device to a new id, and a missing device without a match stays");
+    linked.Save(path);
+    Check(AppSettings.Load(path).Channel(SonarChannel.Mic).Presets[0].DeviceName == "Microphone (Headset)", "device names survive restart");
+
     Check(new SonarService(() => "en").ErrorText(new SonarNotRunningException()) == "Sonar is unavailable. Enable Sonar in SteelSeries GG.",
         "Sonar errors use the selected language");
     Console.WriteLine($"PASS: {checks} checks. No real user settings or audio routes were modified.");

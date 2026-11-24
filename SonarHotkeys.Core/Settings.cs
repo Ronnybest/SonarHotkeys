@@ -13,6 +13,8 @@ public sealed class PresetBinding
 {
     public string PresetId { get; set; } = "";
     public string DeviceId { get; set; } = "";
+    /// <summary>The device's name as Sonar last listed it, to find the device again if Windows gives it another id.</summary>
+    public string DeviceName { get; set; } = "";
     public string Hotkey { get; set; } = "";
 }
 
@@ -63,7 +65,7 @@ public sealed class AppSettings
         var settings = JsonSerializer.Deserialize(File.ReadAllText(filePath), CoreJson.Default.AppSettings)
             ?? throw new InvalidDataException(TextCatalog.Get("Settings.Empty"));
         settings.Language = TextCatalog.NormalizeLanguage(settings.Language);
-        static bool Invalid(PresetBinding? b) => b is null || b.PresetId is null || b.DeviceId is null || b.Hotkey is null;
+        static bool Invalid(PresetBinding? b) => b is null || b.PresetId is null || b.DeviceId is null || b.DeviceName is null || b.Hotkey is null;
         if (settings.Channels is null || settings.KnownPresets is null || settings.Outputs is null || settings.Inputs is null ||
             settings.ChannelHotkey is null || settings.CycleHotkey is null ||
             settings.Channels.Values.Any(s => s is null || s.Presets is null || s.Presets.Any(Invalid) || s.Removed is null || s.Removed.Any(id => id is null)) ||
@@ -180,6 +182,35 @@ public sealed class AppSettings
             }
         }
         return added;
+    }
+
+    /// <summary>Remembers the name of each preset's device that the cached device lists know.</summary>
+    public void RememberDeviceNames() => LinkDevices(relink: false);
+
+    /// <summary>
+    /// Remembers device names from the device lists just read from Sonar, and moves presets whose device is missing to
+    /// the only present device with the same name: the same device under a new id. Returns the ids moved, old to new.
+    /// </summary>
+    public Dictionary<string, string> LinkDevices() => LinkDevices(relink: true);
+
+    private Dictionary<string, string> LinkDevices(bool relink)
+    {
+        var moved = new Dictionary<string, string>();
+        foreach (var (channel, settings) in Channels)
+        {
+            var present = IsOutput(channel) ? Outputs : Inputs;
+            foreach (var preset in settings.Presets.Where(p => p.DeviceId.Length > 0))
+            {
+                if (present.FirstOrDefault(d => d.Id == preset.DeviceId) is { } device) preset.DeviceName = device.Name;
+                else if (relink && DeviceNames.FindByName(present, preset.DeviceName) is { } id)
+                {
+                    moved[preset.DeviceId] = id;
+                    preset.DeviceId = id;
+                    preset.DeviceName = present.First(d => d.Id == id).Name;
+                }
+            }
+        }
+        return moved;
     }
 
     public static bool IsOutput(SonarChannel channel) => channel != SonarChannel.Mic;
