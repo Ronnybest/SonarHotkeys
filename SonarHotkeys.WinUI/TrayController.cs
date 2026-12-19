@@ -18,6 +18,10 @@ internal sealed class TrayController
     // The preset selected in each channel, as last read from Sonar or applied here; marked in the window and the tray menu.
     private Dictionary<SonarChannel, string> _selected = [];
     private bool _readingSelection;
+    // Sonar moves the routes of a disconnected device to another one and keeps them there when it is back.
+    private readonly RouteKeeper _routes = new();
+    private bool _checkingRoutes, _watchingRoutes;
+    private DateTime _watchRoutesUntil;
     private TrayHost? _host;
     private MainWindow? _window;
     private AppSettings _settings;
@@ -59,6 +63,7 @@ internal sealed class TrayController
         _host.BalloonClicked += ShowWindow;
         _host.MenuRequested += ShowMenu;
         _host.SessionEnding += Exit;
+        _host.DevicesChanged += WatchRoutes;
         RegisterHotkeys();
 #if !DEBUG
         // A moved portable folder would leave the startup shortcut pointing at the old path.
@@ -171,6 +176,7 @@ internal sealed class TrayController
             Language = _settings.Language,
         };
         candidate.Validate();
+        candidate.RememberDeviceNames();
         // Register first; a conflict leaves the previous saved configuration active.
         var previous = _settings;
         _settings = candidate;
@@ -287,11 +293,12 @@ internal sealed class TrayController
             _settings.KnownPresets = inventory.Presets;
             _settings.Outputs = inventory.Outputs;
             _settings.Inputs = inventory.Inputs;
+            var moved = _settings.LinkDevices();
             // Presets favorited in GG appear in their channel without adding them by hand; they get no shortcut,
             // so the registered hotkeys stay the same.
             int added = _settings.AddNewFavorites(inventory.Favorites);
             if (_startupError == null) _settings.Save(_settingsPath);
-            _window?.UpdateChoices();
+            _window?.UpdateDevices(moved);
             if (added > 0) _window?.AddNewRows();
             await RefreshSelectionAsync();
             if (added > 0) Report(T("Status.Added", added));
@@ -301,6 +308,103 @@ internal sealed class TrayController
         }
         catch (Exception ex) { if (!_exiting) Report(_sonar.ErrorText(ex), error: true); }
         finally { SetBusy(false); }
+        // Remembers where the sound goes now, so a device unplugged later can get its channels back.
+        await CheckRoutesAsync();
+    }
+
+    /// <summary>
+    /// Reads the routes for a few seconds after devices change: Sonar moves the routes of a removed device only
+    /// after a moment, and a returning device needs a moment before Sonar lists it.
+    /// </summary>
+    private async void WatchRoutes()
+    {
+        _watchRoutesUntil = DateTime.UtcNow.AddSeconds(10);
+        if (_watchingRoutes || _exiting) return;
+        _watchingRoutes = true;
+        try
+        {
+            while (DateTime.UtcNow < _watchRoutesUntil && !_exiting)
+            {
+                await Task.Delay(TimeSpan.FromSeconds(1.5), _lifetime.Token);
+                await CheckRoutesAsync();
+            }
+        }
+        catch (OperationCanceledException) { }
+        finally { _watchingRoutes = false; }
+    }
+
+    /// <summary>
+    /// Keeps the cached device lists current while the app runs, and moves presets whose device came back under a new
+    /// id to it. Saved only when something changed; edits not yet saved in the window are not touched.
+    /// </summary>
+    private void UpdateDevices(List<Choice> outputs, List<Choice> inputs)
+    {
+        if (outputs.SequenceEqual(_settings.Outputs) && inputs.SequenceEqual(_settings.Inputs)) return;
+        _settings.Outputs = outputs;
+        _settings.Inputs = inputs;
+        var moved = _settings.LinkDevices();
+        if (_startupError == null)
+            try { _settings.Save(_settingsPath); }
+            catch (Exception ex) { Report(ErrorText(ex), error: true); }
+        _window?.UpdateDevices(moved);
+        if (moved.Count > 0) Report(T("Status.DeviceRelinked", moved.Count));
+    }
+
+    /// <summary>
+    /// Moves channels back to a device that has been reconnected, if Sonar moved them away when it was disconnected
+    /// and nobody has changed them since. Quiet when Sonar is unavailable.
+    /// </summary>
+    private async Task CheckRoutesAsync()
+    {
+        // A preset being applied changes routes itself; it checks them again when it is done.
+        if (_checkingRoutes || _busy || _exiting) return;
+        _checkingRoutes = true;
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token);
+        timeout.CancelAfter(TimeSpan.FromSeconds(5));
+        Dictionary<string, string> back;
+        List<Choice> devices;
+        try
+        {
+            var (routes, outputs, inputs) = await _sonar.ReadRoutesAsync(timeout.Token);
+            if (_exiting) return;
+            devices = [.. outputs, .. inputs];
+            back = _routes.Update(routes, devices);
+            UpdateDevices(outputs, inputs);
+        }
+        catch (Exception)
+        {
+            _checkingRoutes = false;
+            return;
+        }
+        if (back.Count == 0 || _exiting)
+        {
+            _checkingRoutes = false;
+            return;
+        }
+        SetBusy(true);
+        var returned = new List<string>();
+        Exception? failure = null;
+        try
+        {
+            foreach (var (key, device) in back)
+            {
+                await _sonar.ReturnRouteAsync(key, device, timeout.Token);
+                _routes.Returned(key, device);
+                returned.Add(key);
+            }
+        }
+        // The route keeps waiting, so the next device change tries again.
+        catch (Exception ex) { failure = ex; }
+        finally
+        {
+            SetBusy(false);
+            _checkingRoutes = false;
+        }
+        if (_exiting) return;
+        foreach (var group in returned.GroupBy(key => back[key]))
+            Report(T("Status.DeviceReturned", devices.FirstOrDefault(d => d.Id == group.Key)?.Name ?? group.Key, string.Join(", ", group.Select(_sonar.RouteName))),
+                notify: true, title: T("Notification.DeviceTitle"));
+        if (failure != null) Report(T("Status.DeviceReturnFailed", _sonar.ErrorText(failure)), error: true);
     }
 
     public string? SelectedPreset(SonarChannel channel) => _selected.GetValueOrDefault(channel);
@@ -385,6 +489,8 @@ internal sealed class TrayController
         }
         catch (Exception ex) { if (!_exiting) Report(_sonar.ErrorText(ex), error: true); }
         finally { SetBusy(false); }
+        // A preset with a device has just chosen where the sound goes.
+        await CheckRoutesAsync();
     }
 
     private void OnHotkey(int id)

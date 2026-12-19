@@ -5,9 +5,9 @@ using Microsoft.UI.Xaml;
 namespace SonarHotkeys;
 
 /// <summary>One editable preset card. Selections are kept as ids, so replacing the choice lists never loses them.</summary>
-public sealed partial class BindingRow(string presetId, string deviceId, string hotkey) : INotifyPropertyChanged
+public sealed partial class BindingRow(string presetId, string deviceId, string hotkey, string deviceName = "") : INotifyPropertyChanged
 {
-    private string _presetId = presetId, _deviceId = deviceId, _hotkey = hotkey;
+    private string _presetId = presetId, _deviceId = deviceId, _hotkey = hotkey, _deviceName = deviceName;
     private List<ChoiceItem> _presets = [], _devices = [];
     private Func<string, string> _text = key => key;
     private bool _selected;
@@ -20,6 +20,7 @@ public sealed partial class BindingRow(string presetId, string deviceId, string 
 
     public string PresetId => _presetId;
     public string DeviceId => _deviceId;
+    public string DeviceName => _deviceName;
     public List<ChoiceItem> Presets => _presets;
     public List<ChoiceItem> Devices => _devices;
 
@@ -33,7 +34,16 @@ public sealed partial class BindingRow(string presetId, string deviceId, string 
     public ChoiceItem? Device
     {
         get => _devices.FirstOrDefault(c => c.Id == _deviceId);
-        set { if (value != null && value.Id != _deviceId) { _deviceId = value.Id; Raise(); Edited?.Invoke(); } }
+        // The name is filled in on saving, from the device list the choice came from.
+        set { if (value != null && value.Id != _deviceId) { _deviceId = value.Id; _deviceName = ""; Raise(); Edited?.Invoke(); } }
+    }
+
+    /// <summary>Shows a device found again under a new id; the settings already have it, so this does not save.</summary>
+    public void SetDevice(string id, string name)
+    {
+        _deviceId = id;
+        _deviceName = name;
+        Raise(nameof(Device));
     }
 
     public string Hotkey
@@ -97,7 +107,7 @@ public sealed partial class BindingRow(string presetId, string deviceId, string 
             Raise(name);
     }
 
-    public PresetBinding ToBinding() => new() { PresetId = _presetId, DeviceId = _deviceId, Hotkey = _hotkey };
+    public PresetBinding ToBinding() => new() { PresetId = _presetId, DeviceId = _deviceId, DeviceName = _deviceName, Hotkey = _hotkey };
 
     private string T(string key) => _text(key);
 

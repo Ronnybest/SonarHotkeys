@@ -39,8 +39,6 @@ public sealed class SonarService(Func<string> language)
         var presets = Enum.GetValues<SonarChannel>().ToDictionary(channel => channel, channel => configs
             .Where(c => c.Channel == ToSonar(channel) && (c.IsFavorite || !c.IsPreset))
             .Select(c => new Choice(c.Id, c.Name)).OrderBy(c => c.Name, StringComparer.CurrentCultureIgnoreCase).ToList());
-        static List<Choice> Sorted(IEnumerable<AudioDevice> devices) =>
-            [.. devices.Select(d => new Choice(d.Id, d.Name)).OrderBy(d => d.Name, StringComparer.CurrentCultureIgnoreCase)];
         var favoriteIds = configs.Where(c => c.IsFavorite).Select(c => c.Id).ToHashSet();
         var favorites = presets.ToDictionary(p => p.Key, p => p.Value.Where(c => favoriteIds.Contains(c.Id)).Select(c => c.Id).ToList());
         return new(presets, favorites,
@@ -95,8 +93,10 @@ public sealed class SonarService(Func<string> language)
             if (!string.IsNullOrEmpty(binding.DeviceId))
             {
                 bool output = AppSettings.IsOutput(channel);
-                var device = (await sonar.Devices.GetAllAsync(output ? AudioDataFlow.Render : AudioDataFlow.Capture, false, ct))
-                    .FirstOrDefault(d => d.Id == binding.DeviceId)
+                var devices = await sonar.Devices.GetAllAsync(output ? AudioDataFlow.Render : AudioDataFlow.Capture, false, ct);
+                // The same device under a new id, if Windows gave it one since the device lists were last read.
+                string? renamed = DeviceNames.FindByName(devices.Select(d => new Choice(d.Id, d.Name)), binding.DeviceName);
+                var device = devices.FirstOrDefault(d => d.Id == binding.DeviceId) ?? devices.FirstOrDefault(d => d.Id == renamed)
                     ?? throw new InvalidOperationException(T(output ? "Switch.OutputMissing" : "Switch.InputMissing"));
                 deviceName = device.Name;
                 if (await sonar.Mode.GetAsync(ct) == Mode.Classic)
@@ -151,6 +151,51 @@ public sealed class SonarService(Func<string> language)
         }
         return new(channel, target.Id, target.Name, deviceName);
     }
+
+    private const string ClassicRoute = "classic:", PersonalRoute = "personal", StreamMicRoute = "mic";
+
+    /// <summary>
+    /// Reads where every route of the current mode sends its sound, and the output and input devices present.
+    /// Route keys are only meant for <see cref="RouteKeeper"/>, <see cref="ReturnRouteAsync"/> and <see cref="RouteName"/>.
+    /// </summary>
+    public async Task<(Dictionary<string, string> Routes, List<Choice> Outputs, List<Choice> Inputs)> ReadRoutesAsync(CancellationToken ct)
+    {
+        using var sonar = new SonarClient();
+        var routes = new Dictionary<string, string>();
+        if (await sonar.Mode.GetAsync(ct) == Mode.Classic)
+            foreach (var route in await sonar.Redirections.GetClassicRedirectionsAsync(ct))
+                routes[ClassicRoute + route.Channel] = route.DeviceId ?? "";
+        else
+        {
+            var stream = await sonar.Redirections.GetStreamRedirectionsAsync(ct);
+            if (stream.Personal is { } personal) routes[PersonalRoute] = personal.DeviceId ?? "";
+            if (stream.Mic is { } mic) routes[StreamMicRoute] = mic.DeviceId ?? "";
+        }
+        return (routes, Sorted(await sonar.Devices.GetAllAsync(AudioDataFlow.Render, false, ct)),
+            Sorted(await sonar.Devices.GetAllAsync(AudioDataFlow.Capture, false, ct)));
+    }
+
+    private static List<Choice> Sorted(IEnumerable<AudioDevice> devices) =>
+        [.. devices.Select(d => new Choice(d.Id, d.Name)).OrderBy(d => d.Name, StringComparer.CurrentCultureIgnoreCase)];
+
+    /// <summary>Sends a route read by <see cref="ReadRoutesAsync"/> to a device again.</summary>
+    public async Task ReturnRouteAsync(string key, string deviceId, CancellationToken ct)
+    {
+        using var sonar = new SonarClient();
+        if (key == PersonalRoute) await sonar.Redirections.SetMixDeviceAsync(Mix.Personal, deviceId, ct);
+        else if (key == StreamMicRoute) await sonar.Redirections.SetMicDeviceAsync(deviceId, ct);
+        else if (key.StartsWith(ClassicRoute) && Enum.TryParse<Channel>(key[ClassicRoute.Length..], out var channel))
+            await sonar.Redirections.SetClassicDeviceAsync(channel, deviceId, ct);
+    }
+
+    /// <summary>The name of a route for messages: its channel, or the Streamer mix.</summary>
+    public string RouteName(string key) => key switch
+    {
+        PersonalRoute => "Personal",
+        StreamMicRoute => T("Channel.Mic"),
+        _ when key.StartsWith(ClassicRoute) && Enum.TryParse<SonarChannel>(key[ClassicRoute.Length..], out var channel) => T(AppSettings.ChannelKey(channel)),
+        _ => key,
+    };
 
     public string ErrorText(Exception ex) => ex switch
     {

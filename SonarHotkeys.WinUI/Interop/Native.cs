@@ -121,6 +121,8 @@ internal static unsafe partial class Native
     public static partial nint LoadIcon(nint instance, nint name);
 
     public const uint WM_ENDSESSION = 0x0016;
+    // Broadcast to top-level windows when a device is added or removed.
+    public const uint WM_DEVICECHANGE = 0x0219, DBT_DEVNODES_CHANGED = 0x0007, DBT_DEVICEARRIVAL = 0x8000, DBT_DEVICEREMOVECOMPLETE = 0x8004;
     // Restart only after an update closed the app, not after a crash, hang or reboot.
     public const uint RESTART_NO_CRASH = 1, RESTART_NO_HANG = 2, RESTART_NO_REBOOT = 8;
 

@@ -83,6 +83,7 @@
   "Notification.ErrorTitle": "SonarHotkeys — ошибка",
   "Notification.SwitchedTitle": "Sonar — выбран пресет",
   "Notification.ChannelTitle": "SonarHotkeys — канал перебора",
+  "Notification.DeviceTitle": "Sonar — устройство снова подключено",
 
   "Status.Welcome": "Добро пожаловать! Пресеты, отмеченные избранными в GG, сами появляются в своих каналах. Ctrl+Alt+F11 меняет канал перебора, Ctrl+Alt+F12 листает его пресеты, а Ctrl+Alt+1…9 выбирают пресет по номеру.",
   "Status.NoFavoritesToAdd": "Пресетов {0} не найдено. Отметьте пресеты избранными в GG и обновите список.",
@@ -93,6 +94,9 @@
   "Status.NoPresetNumber": "В канале {0} нет пресета № {1}.",
   "Status.ChannelSelected": "«Следующий пресет» теперь листает {0}",
   "Status.ChannelSelectedPreset": "«Следующий пресет» теперь листает {0}. Выбран: {1}",
+  "Status.DeviceReturned": "Звук снова идёт на {0}: {1}",
+  "Status.DeviceRelinked": "Устройство снова найдено под новым идентификатором, пресетов обновлено: {0}.",
+  "Status.DeviceReturnFailed": "Не удалось вернуть звук на переподключённое устройство. {0}",
 
   "Settings.ReadFailed": "Не удалось прочитать настройки. Настройте пресеты заново. {0}",
   "Settings.Empty": "Файл настроек пуст.",

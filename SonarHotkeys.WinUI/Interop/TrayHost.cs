@@ -35,6 +35,9 @@ internal sealed unsafe class TrayHost : IDisposable
     /// <summary>Windows is signing out or shutting down, or an installer asked the app to close.</summary>
     public event Action? SessionEnding;
 
+    /// <summary>A device was connected or disconnected, an audio device among others.</summary>
+    public event Action? DevicesChanged;
+
     public TrayHost(string tip)
     {
         if (_instance != null) throw new InvalidOperationException("Only one tray host is supported.");
@@ -189,6 +192,12 @@ internal sealed unsafe class TrayHost : IDisposable
         {
             if (wParam != 0) SessionEnding?.Invoke();
             return true;
+        }
+        // Default handling still answers it: query messages must not be denied by returning 0.
+        if (message == WM_DEVICECHANGE)
+        {
+            if ((uint)wParam is DBT_DEVNODES_CHANGED or DBT_DEVICEARRIVAL or DBT_DEVICEREMOVECOMPLETE) DevicesChanged?.Invoke();
+            return false;
         }
         if (message == _taskbarCreated && _taskbarCreated != 0)
         {
